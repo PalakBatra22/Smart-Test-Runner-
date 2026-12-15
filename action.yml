@@ -1,0 +1,21 @@
+name: Smart Test Runner
+description: Choose Jest test files affected by a pull request and check the selection.
+inputs:
+  base:
+    description: Base commit
+    required: true
+  head:
+    description: Tested commit
+    default: HEAD
+  mode:
+    description: observe or select
+    default: observe
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SMART_BASE: ${{ inputs.base }}
+        SMART_HEAD: ${{ inputs.head }}
+        SMART_MODE: ${{ inputs.mode }}
+      run: node "$GITHUB_ACTION_PATH/bin/smart.cjs" --base="$SMART_BASE" --head="$SMART_HEAD" --mode="$SMART_MODE"
