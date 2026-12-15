@@ -83,3 +83,9 @@ To compare two commits locally, run `node bin/smart.cjs --base main --head HEAD 
 The current version supports one Jest project at the repository root and selects whole test files. It uses Jest's static dependency analysis, which can miss connections created while the code runs. Explicit fixture mappings cover known cases. Deleted or unknown files, certain shared configuration changes, and unresolved Git ranges trigger a full-suite run.
 
 Use observation mode to check for missed failures before relying on selection. Measure total CI time, including test discovery, on your own project before claiming speed savings.
+
+## Compare execution times
+
+Run `npm ci` and then `npm run benchmark`. The benchmark creates a temporary Git repository with 30 pricing modules and 120 test cases. It changes one module without changing its behaviour and checks that both selectors run its four cases. It removes the temporary repository afterwards.
+
+Each method gets one warm-up and three timed runs in rotating order. Compare the median milliseconds for full Jest, Jest's built-in related tests and Smart Test Runner. Timing includes process startup, discovery and execution. Installation and fixture generation are excluded. The synthetic workload measures a narrow source change. Results depend on the machine and suite.

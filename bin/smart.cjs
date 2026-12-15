@@ -2,7 +2,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const {execFileSync, spawnSync} = require('node:child_process');
+const {promisify} = require('node:util');
+const {execFile, execFileSync, spawnSync} = require('node:child_process');
 const {parseArgs} = require('node:util');
 const {createRequire} = require('node:module');
 
@@ -19,7 +20,7 @@ function changedFiles(base, head) {
   return [...new Set((tracked + untracked).split('\0').filter(Boolean))];
 }
 
-function run() {
+async function run() {
   const {values} = parseArgs({options: {
     base: {type: 'string', default: 'HEAD'}, head: {type: 'string'},
     mode: {type: 'string', default: 'observe'}, demo: {type: 'boolean'}
@@ -29,24 +30,30 @@ function run() {
   else process.chdir(git('rev-parse', '--show-toplevel').trim());
   const cwd = process.cwd();
   const jest = createRequire(path.join(cwd, 'package.json')).resolve('jest/bin/jest');
-  function list(...args) {
-    const output = execFileSync(process.execPath, [jest, '--listTests', '--json', '--runInBand', ...args],
+  const execute = promisify(execFile);
+  async function list(...args) {
+    const {stdout} = await execute(process.execPath, [jest, '--listTests', '--json', '--runInBand', ...args],
       {encoding: 'utf8', maxBuffer: 32 * 1024 * 1024});
-    return JSON.parse(output).map(file => path.relative(cwd, file));
-  }
-  const all = list();
-  if (!all.length) throw Error('Jest discovered no test files.');
-  const selected = new Map();
-  const reasons = [];
-  function add(test, reason) {
-    if (!selected.has(test)) selected.set(test, []);
-    selected.get(test).push(reason);
+    return JSON.parse(stdout).map(file => path.relative(cwd, file));
   }
   let files = [];
   try {
     files = values.demo ? ['demo/src/session.js'] : changedFiles(values.base, values.head);
   } catch {
     reasons.push('Git could not resolve the change range.');
+  }
+  // Overlap independent Jest scans, keeping at most two processes active.
+  const firstSource = files.find(file => /\.[cm]?[jt]sx?$/.test(file) && fs.existsSync(file));
+  const [all, firstRelated] = await Promise.all([
+    list(),
+    firstSource ? list('--findRelatedTests', '--', firstSource) : []
+  ]);
+  if (!all.length) throw Error('Jest discovered no test files.');
+  const selected = new Map();
+  const reasons = [];
+  function add(test, reason) {
+    if (!selected.has(test)) selected.set(test, []);
+    selected.get(test).push(reason);
   }
   const config = 'smart-tests.json';
   const fixtures = fs.existsSync(config) ? JSON.parse(fs.readFileSync(config, 'utf8')).fixtures || {} : {};
@@ -67,7 +74,7 @@ function run() {
       reasons.push('Unmapped input: ' + file);
       continue;
     }
-    const related = list('--findRelatedTests', '--', file);
+    const related = file === firstSource ? firstRelated : await list('--findRelatedTests', '--', file);
     if (!related.length && !all.includes(file)) reasons.push('No known test dependency: ' + file);
     for (const test of related) add(test, 'Jest dependency on ' + file);
   }
@@ -100,4 +107,7 @@ function run() {
     process.exitCode = child.status ?? 1;
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }
-try { run(); } catch (error) { console.error(error.message); process.exitCode = 1; }
+run().catch(error => {
+  console.error(error.message);
+  process.exitCode = 1;
+});
