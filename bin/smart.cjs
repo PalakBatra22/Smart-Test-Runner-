@@ -21,6 +21,7 @@ function changedFiles(base, head) {
 }
 
 async function run() {
+  const started = performance.now();
   const {values} = parseArgs({options: {
     base: {type: 'string', default: 'HEAD'}, head: {type: 'string'},
     mode: {type: 'string', default: 'observe'}, demo: {type: 'boolean'}
@@ -82,14 +83,46 @@ async function run() {
   const report = ['Smart Test Runner (' + values.mode + ')', 'Changed: ' + (files.join(', ') || '(none)'),
     'Selected ' + selected.size + '/' + all.length + ' test files', ...reasons];
   for (const [test, why] of selected) report.push(test + ' — ' + why.join(', '));
-  const flush = () => {
+  function flush(status, results) {
+    const elapsed = Math.round(performance.now() - started);
+    const skipped = values.mode === 'select' ? all.length - selected.size : 0;
+    const executed = results ? results.numPassedTests + results.numFailedTests :
+      status === 'No tests selected' ? 0 : 'Unavailable';
+    report.push(status + ' · ' + executed + ' cases executed · ' + elapsed + ' ms');
     console.log(report.join('\n'));
-    if (process.env.GITHUB_STEP_SUMMARY) {
-      const safe = report.join('\n').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-      fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '<pre>' + safe + '</pre>\n');
+    if (!process.env.GITHUB_STEP_SUMMARY) return;
+
+    const summary = [
+      '## Smart Test Runner · ' + status, '',
+      '| Mode | Total files | Selected | Skipped by runner | Cases executed | Elapsed |',
+      '|---|---:|---:|---:|---:|---:|',
+      '| ' + [values.mode, all.length, selected.size, skipped, executed, elapsed + ' ms'].join(' | ') + ' |'
+    ];
+    if (results) {
+      summary.push('', 'Passed **' + results.numPassedTests + '** · Failed **' + results.numFailedTests + '**');
     }
-  };
-  if (values.mode === 'select' && !selected.size) { flush(); return; }
+    function section(title, rows) {
+      if (!rows.length) return;
+      const safe = rows.slice(0, 100).join('\n').slice(0, 16000)
+        .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+      summary.push('', '### ' + title, '', '<pre>' + safe + '</pre>');
+      if (rows.length > 100 || rows.join('\n').length > 16000) summary.push('Showing a partial list.');
+    }
+    section('Changed files', files);
+    section('Full-suite fallback', reasons);
+    const outcomes = new Map(results?.testResults.map(suite => [path.relative(cwd, suite.name), suite.status]));
+    section('Selected files and reasons', Array.from(selected, ([file, why]) =>
+      file + ' (' + (outcomes.get(file) || 'no result') + ') — ' + why.join(', ')));
+    const remaining = all.filter(file => !selected.has(file));
+    if (values.mode === 'select') section('Skipped files', remaining);
+    else if (results) section('Outside selection · checked in observation mode',
+      remaining.map(file => file + ' — ' + (outcomes.get(file) || 'no result')));
+    fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary.join('\n') + '\n');
+  }
+  if (values.mode === 'select' && !selected.size) {
+    flush('No tests selected');
+    return;
+  }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smart-jest-'));
   try {
     const result = path.join(dir, 'results.json');
@@ -97,13 +130,14 @@ async function run() {
     if (values.mode === 'select') args.push('--runTestsByPath', '--', ...selected.keys());
     const child = spawnSync(process.execPath, args, {stdio: 'inherit'});
     if (child.error) throw child.error;
-    if (values.mode === 'observe' && fs.existsSync(result)) {
-      const suites = JSON.parse(fs.readFileSync(result)).testResults;
+    const results = fs.existsSync(result) ? JSON.parse(fs.readFileSync(result)) : null;
+    if (values.mode === 'observe' && results) {
+      const suites = results.testResults;
       const missed = suites.filter(s => s.status === 'failed' && !selected.has(path.relative(cwd, s.name)));
       report.push('Full-suite check: ' + missed.length + ' failing test files outside selection.');
       for (const suite of missed) report.push('Missed: ' + path.relative(cwd, suite.name));
     }
-    flush();
+    flush(child.status === 0 ? 'Passed' : 'Failed', results);
     process.exitCode = child.status ?? 1;
   } finally { fs.rmSync(dir, {recursive: true, force: true}); }
 }

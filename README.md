@@ -74,7 +74,7 @@ To try the fixture rule, set `items` to `0` in `demo/fixtures/cart.json`. Run th
 
 ## Use it on GitHub
 
-Open a pull request and look for **Smart Test Runner** under **Checks**. Its job summary shows the changed files, selected tests, and any full-suite fallback reasons. The included workflow uses observation mode. To enable selective execution after checking your results, set the Action's `mode` input to `select`.
+Open a pull request and look for **Smart Test Runner** under **Checks**. Its job summary shows the changed files, selected tests, and any full-suite fallback reasons. This repository uses selective execution. Set the mode input to observe to check selections against a full run.
 
 To compare two commits locally, run `node bin/smart.cjs --base main --head HEAD --mode observe` with the tested commit checked out.
 
@@ -89,3 +89,7 @@ Use observation mode to check for missed failures before relying on selection. M
 Run `npm ci` and then `npm run benchmark`. The benchmark creates a temporary Git repository with 30 pricing modules and 120 test cases. It changes one module without changing its behaviour and checks that both selectors run its four cases. It removes the temporary repository afterwards.
 
 Each method gets one warm-up and three timed runs in rotating order. Compare the median milliseconds for full Jest, Jest's built-in related tests and Smart Test Runner. Timing includes process startup, discovery and execution. Installation and fixture generation are excluded. The synthetic workload measures a narrow source change. Results depend on the machine and suite.
+
+## Read the report
+
+Open **Actions → Smart Test Runner → the run → Summary**. The table counts test files separately from individual cases. Elapsed time includes Git comparison, discovery and Jest execution. Checkout and installation happen before the timer starts. Each selected file shows its result and selection reason. Observation mode runs the full suite, so skipped files are zero even when selection is narrow.
